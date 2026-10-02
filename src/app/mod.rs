@@ -5,7 +5,13 @@ mod view;
 use std::{error::Error, sync::Arc, time::Duration};
 
 use openssh::{KnownHosts, SessionBuilder};
-use ratatui::{DefaultTerminal, crossterm::event};
+use ratatui::{
+    DefaultTerminal,
+    crossterm::{
+        event::{self, DisableMouseCapture, EnableMouseCapture},
+        execute,
+    },
+};
 use tokio::{
     sync::mpsc,
     task::JoinHandle,
@@ -40,6 +46,10 @@ impl App {
     pub async fn start(&mut self) -> Result<Option<HostConfig>, Box<dyn Error>> {
         color_eyre::install()?;
         let terminal = ratatui::init();
+        if let Err(err) = execute!(std::io::stdout(), EnableMouseCapture) {
+            ratatui::restore();
+            return Err(err.into());
+        }
 
         let (tx, rx) = mpsc::channel(100);
         let current_user = std::env::var("USER").unwrap_or_else(|_| "root".to_string());
@@ -48,10 +58,12 @@ impl App {
 
         let res = self.run(terminal, tx, rx, &mut background_tasks).await;
 
+        let disable_mouse_result = execute!(std::io::stdout(), DisableMouseCapture);
         ratatui::restore();
         self.shutdown(&mut background_tasks).await;
 
         res?;
+        disable_mouse_result?;
 
         Ok(self.pending_ssh_host.clone())
     }
@@ -113,7 +125,7 @@ impl App {
                     builder.keyfile(identity_file);
                 }
 
-                builder.known_hosts_check(KnownHosts::Strict);
+                builder.known_hosts_check(KnownHosts::Add);
 
                 match builder.connect(&config.address).await {
                     Ok(session) => {

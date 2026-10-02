@@ -16,16 +16,21 @@ impl<'a> HostDetails<'a> {
     pub fn new(host: &'a HostState) -> Self {
         Self { host }
     }
+
+    pub fn areas(area: Rect) -> (Rect, Rect) {
+        let chunks =
+            Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).split(area);
+        (chunks[0], chunks[1])
+    }
 }
 
 impl<'a> Widget for HostDetails<'a> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let chunks =
-            Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).split(area);
+        let (top_area, process_area) = Self::areas(area);
 
         let top_chunks =
             Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
-                .split(chunks[0]);
+                .split(top_area);
 
         let right_top_chunks =
             Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -83,6 +88,6 @@ impl<'a> Widget for HostDetails<'a> {
             .as_ref()
             .map(|stats| stats.processes.as_slice())
             .unwrap_or(&[]);
-        TopProcesses::new(processes, self.host.process_scroll).render(chunks[1], buf);
+        TopProcesses::new(processes, self.host.process_scroll).render(process_area, buf);
     }
 }

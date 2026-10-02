@@ -8,13 +8,18 @@ use crate::{
 use super::App;
 
 impl App {
-    pub(super) fn draw(&self, frame: &mut Frame) {
-        let constraints = match self.display_mode {
+    pub(super) fn main_areas(area: Rect, display_mode: DisplayMode) -> (Rect, Rect) {
+        let constraints = match display_mode {
             DisplayMode::Standard => [Constraint::Percentage(40), Constraint::Percentage(60)],
             DisplayMode::Compact => [Constraint::Length(22), Constraint::Min(0)],
         };
+        let main_layout = Layout::horizontal(constraints).split(area);
+        (main_layout[0], main_layout[1])
+    }
 
-        let main_layout = Layout::horizontal(constraints).split(frame.area());
+    pub(super) fn draw(&mut self, frame: &mut Frame) {
+        self.screen_area = frame.area();
+        let (hosts_area, details_area) = Self::main_areas(self.screen_area, self.display_mode);
 
         frame.render_widget(
             HostOverviewList::new(
@@ -23,11 +28,11 @@ impl App {
                 self.host_scroll,
                 self.display_mode,
             ),
-            main_layout[0],
+            hosts_area,
         );
 
         if let Some(host) = self.hosts.get(self.focused_host) {
-            frame.render_widget(HostDetails::new(host), main_layout[1]);
+            frame.render_widget(HostDetails::new(host), details_area);
         }
     }
 }

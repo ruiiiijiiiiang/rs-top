@@ -54,6 +54,41 @@ impl<'a> HostOverviewList<'a> {
             DisplayMode::Compact => 3,
         }
     }
+
+    pub fn visible_count(&self, area: Rect) -> usize {
+        (area.height as usize / self.item_height() as usize).max(1)
+    }
+
+    pub fn max_scroll(&self, area: Rect) -> usize {
+        self.hosts.len().saturating_sub(self.visible_count(area))
+    }
+
+    pub fn visible_start_for_area(&self, area: Rect) -> usize {
+        self.host_scroll.min(self.max_scroll(area))
+    }
+
+    fn list_area(&self, area: Rect, visible_count: usize) -> Rect {
+        if self.hosts.len() > visible_count {
+            Layout::horizontal([Constraint::Min(0), Constraint::Length(1)]).split(area)[0]
+        } else {
+            area
+        }
+    }
+
+    pub fn host_at(&self, area: Rect, position: Position) -> Option<usize> {
+        let visible_count = self.visible_count(area);
+        if !self.list_area(area, visible_count).contains(position) {
+            return None;
+        }
+
+        let slot = (position.y - area.y) as usize / self.item_height() as usize;
+        if slot >= visible_count {
+            return None;
+        }
+
+        let host_idx = self.visible_start_for_area(area) + slot;
+        self.hosts.get(host_idx).map(|_| host_idx)
+    }
 }
 
 impl<'a> Widget for HostOverview<'a> {
@@ -206,20 +241,11 @@ impl<'a> Widget for HostOverview<'a> {
 impl<'a> Widget for HostOverviewList<'a> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let item_height = self.item_height();
-        let visible_count = (area.height as usize / item_height as usize).max(1);
-        let mut scroll = self.host_scroll;
-        if self.focused_host < scroll {
-            scroll = self.focused_host;
-        } else if self.focused_host >= scroll + visible_count {
-            scroll = self.focused_host - visible_count + 1;
-        }
+        let visible_count = self.visible_count(area);
+        let scroll = self.visible_start_for_area(area);
 
         let has_scrollbar = self.hosts.len() > visible_count;
-        let list_area = if has_scrollbar {
-            Layout::horizontal([Constraint::Min(0), Constraint::Length(1)]).split(area)[0]
-        } else {
-            area
-        };
+        let list_area = self.list_area(area, visible_count);
 
         let chunks = Layout::vertical(
             (0..visible_count)

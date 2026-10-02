@@ -10,6 +10,8 @@
 - **Read-Only**: The tool only fetches system statistics and does not perform any modifications to the remote hosts. No `sudo` privilege is required.
 - **SSH-Based**: Relies on the host's native `ssh` binary and configuration (e.g., `~/.ssh/config`, `known_hosts`). It seamlessly integrates with your existing SSH setup, including identity files and multiplexing.
 
+For monitoring connections, rs-top automatically trusts and saves new SSH host keys without prompting (`StrictHostKeyChecking=accept-new`). Connections to known hosts whose keys have changed are rejected. This trusts the first key received; to verify a host's identity beforehand, add its verified key to your SSH known hosts file before connecting.
+
 ## Installation
 
 ### From Cargo
@@ -66,6 +68,8 @@ address = "backup-node"
 | `Tab`         | Focus next host                                  |
 | `Shift+Tab`   | Focus previous host                              |
 | `Enter`       | Exit and open an SSH session to the focused host |
+| Left click    | Select a host overview                           |
+| Mouse wheel   | Select hosts or scroll processes, depending on pointer position |
 | `m`           | Toggle compact mode                              |
 | `j` or `Down` | Scroll process list down                         |
 | `k` or `Up`   | Scroll process list up                           |

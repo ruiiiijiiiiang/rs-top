@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use openssh::Session;
 use ratatui::crossterm::event::Event;
+use ratatui::layout::Rect;
 
 use crate::{HostConfig, remote::host_stats::HostStats};
 
@@ -55,5 +56,6 @@ pub struct App {
     pub focused_host: usize,
     pub host_scroll: usize,
     pub display_mode: DisplayMode,
+    pub screen_area: Rect,
     pub pending_ssh_host: Option<HostConfig>,
 }
