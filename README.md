@@ -68,9 +68,10 @@ address = "backup-node"
 | `Tab`         | Focus next host                                  |
 | `Shift+Tab`   | Focus previous host                              |
 | `Enter`       | Exit and open an SSH session to the focused host |
-| Left click    | Select a host overview                           |
-| Mouse wheel   | Select hosts or scroll processes, depending on pointer position |
+| Left click    | Select a host or focus a graph                   |
+| Mouse wheel   | Select hosts up to either end of the list, or scroll processes |
 | `m`           | Toggle compact mode                              |
+| `1`–`4`       | Focus the CPU, RAM, network I/O, or disk I/O graph |
 | `j` or `Down` | Scroll process list down                         |
 | `k` or `Up`   | Scroll process list up                           |
 | `q`           | Quit                                             |

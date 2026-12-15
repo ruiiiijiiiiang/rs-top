@@ -21,7 +21,7 @@ use tokio::{
 use crate::HostConfig;
 use crate::remote::host_stats::HostStats;
 
-pub use model::{App, AppAction, ConnectionStatus, DisplayMode, HostState};
+pub use model::{App, AppAction, ConnectionStatus, DetailStat, DisplayMode, HostState};
 
 const INTERVAL: u64 = 2;
 const MAX_HISTORY: usize = 200;

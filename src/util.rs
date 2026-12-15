@@ -22,56 +22,44 @@ pub fn get_palette(percentage: f64) -> &'static Palette {
     &PALETTES[segment_index]
 }
 
-pub struct NetworkData {
-    pub rx_data: Vec<(f64, f64)>,
-    pub tx_data: Vec<(f64, f64)>,
-    pub max_net: f64,
-    pub title: String,
+pub struct RateGraphData {
+    pub top: Vec<(f64, f64)>,
+    pub bottom: Vec<(f64, f64)>,
+    max_scale: f64,
 }
 
-impl NetworkData {
+impl RateGraphData {
+    pub fn new(top: impl Iterator<Item = f64>, bottom: impl Iterator<Item = f64>) -> Self {
+        let top: Vec<_> = top.enumerate().map(|(i, rate)| (i as f64, rate)).collect();
+        let bottom: Vec<_> = bottom
+            .enumerate()
+            .map(|(i, rate)| (i as f64, rate))
+            .collect();
+        let max_rate = top
+            .iter()
+            .chain(&bottom)
+            .map(|&(_, rate)| rate)
+            .fold(0.0_f64, f64::max);
+        let max_scale = if max_rate > 0.0 {
+            10.0_f64.powf(max_rate.log10().floor() + 1.0)
+        } else {
+            1.0
+        };
+        Self {
+            top,
+            bottom,
+            max_scale,
+        }
+    }
+
     pub fn y_labels(&self) -> Vec<String> {
-        let (max_val, max_unit) = format_bytes(self.max_net);
+        let (max_val, max_unit) = format_bytes(self.max_scale);
         let max_label = if max_val.fract() == 0.0 {
             format!("{:.0}{}", max_val, max_unit)
         } else {
             format!("{:.1}{}", max_val, max_unit)
         };
         vec![max_label.clone(), "0".to_string(), max_label]
-    }
-}
-
-pub fn prepare_network_data(rx: &[f64], tx: &[f64]) -> NetworkData {
-    let rx_data: Vec<(f64, f64)> = rx.iter().enumerate().map(|(i, &v)| (i as f64, v)).collect();
-    let tx_data: Vec<(f64, f64)> = tx.iter().enumerate().map(|(i, &v)| (i as f64, v)).collect();
-
-    let mut max_val: f64 = 0.0;
-    for &(_, y) in &rx_data {
-        max_val = max_val.max(y);
-    }
-    for &(_, y) in &tx_data {
-        max_val = max_val.max(y);
-    }
-
-    let max_net = if max_val > 0.0 {
-        10.0_f64.powf(max_val.log10().floor() + 1.0)
-    } else {
-        1.0
-    };
-
-    let rx_latest = rx.last().copied().unwrap_or(0.0);
-    let tx_latest = tx.last().copied().unwrap_or(0.0);
-    let title = format!(
-        "Net RX: {} TX: {}",
-        format_rate(rx_latest),
-        format_rate(tx_latest)
-    );
-
-    NetworkData {
-        rx_data,
-        tx_data,
-        max_net,
-        title,
     }
 }
 
@@ -115,22 +103,18 @@ mod tests {
     }
 
     #[test]
-    fn prepare_network_data_builds_series_and_title() {
-        let data = prepare_network_data(&[512.0, 1_500.0], &[100.0, 2_500.0]);
+    fn rate_graph_data_builds_series_and_labels() {
+        let data = RateGraphData::new([512.0, 1_500.0].into_iter(), [100.0, 2_500.0].into_iter());
 
-        assert_eq!(data.rx_data, vec![(0.0, 512.0), (1.0, 1_500.0)]);
-        assert_eq!(data.tx_data, vec![(0.0, 100.0), (1.0, 2_500.0)]);
-        assert_eq!(data.max_net, 10_000.0);
-        assert_eq!(data.title, "Net RX: 1.5 K/s TX: 2.5 K/s");
+        assert_eq!(data.top, vec![(0.0, 512.0), (1.0, 1_500.0)]);
+        assert_eq!(data.bottom, vec![(0.0, 100.0), (1.0, 2_500.0)]);
         assert_eq!(data.y_labels(), vec!["10K", "0", "10K"]);
     }
 
     #[test]
-    fn prepare_network_data_defaults_to_one_when_empty() {
-        let data = prepare_network_data(&[], &[]);
+    fn rate_graph_data_defaults_to_one_when_empty() {
+        let data = RateGraphData::new(std::iter::empty(), std::iter::empty());
 
-        assert_eq!(data.max_net, 1.0);
-        assert_eq!(data.title, "Net RX: 0.0 B/s TX: 0.0 B/s");
         assert_eq!(data.y_labels(), vec!["1B", "0", "1B"]);
     }
 

@@ -6,6 +6,8 @@ use ratatui::{
     },
 };
 
+use super::shortcuts::process_shortcuts;
+
 pub struct TopProcesses<'a> {
     pub processes: &'a [String],
     pub scroll: usize,
@@ -14,6 +16,17 @@ pub struct TopProcesses<'a> {
 impl<'a> TopProcesses<'a> {
     pub fn new(processes: &'a [String], scroll: usize) -> Self {
         Self { processes, scroll }
+    }
+
+    pub fn shortcut_title(width: u16) -> Option<Line<'static>> {
+        let title = Line::from(
+            [Span::raw(" Top Processes  ")]
+                .into_iter()
+                .chain(process_shortcuts().spans)
+                .chain([Span::raw(" ")])
+                .collect::<Vec<_>>(),
+        );
+        (title.width() + 2 <= usize::from(width)).then_some(title)
     }
 }
 
@@ -24,7 +37,7 @@ impl<'a> Widget for TopProcesses<'a> {
         let items: Vec<ListItem> = lines.map(|p| ListItem::new(p.as_str())).collect();
 
         let process_block = Block::bordered()
-            .title(" Top Processes ")
+            .title(Self::shortcut_title(area.width).unwrap_or_else(|| " Top Processes ".into()))
             .border_type(BorderType::Rounded);
         let process_inner = process_block.inner(area);
         process_block.render(area, buf);

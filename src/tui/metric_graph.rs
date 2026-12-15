@@ -7,14 +7,14 @@ use ratatui::{
 use crate::util;
 
 pub struct MetricGraph<'a> {
-    title: String,
+    title: Line<'a>,
     data: &'a [(f64, f64)],
 }
 
 impl<'a> MetricGraph<'a> {
-    pub fn new(title: &str, data: &'a [(f64, f64)]) -> Self {
+    pub fn new(title: impl Into<Line<'a>>, data: &'a [(f64, f64)]) -> Self {
         Self {
-            title: title.to_string(),
+            title: title.into(),
             data,
         }
     }
@@ -40,7 +40,7 @@ impl<'a> Widget for MetricGraph<'a> {
         let chart = Chart::new(datasets)
             .block(
                 Block::bordered()
-                    .title(format!(" {} ", self.title))
+                    .title(self.title)
                     .border_type(BorderType::Rounded),
             )
             .x_axis(

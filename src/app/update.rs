@@ -3,7 +3,7 @@ use ratatui::{
     layout::Position,
 };
 
-use super::{App, AppAction, ConnectionStatus, DisplayMode, INTERVAL, MAX_HISTORY};
+use super::{App, AppAction, ConnectionStatus, DetailStat, DisplayMode, INTERVAL, MAX_HISTORY};
 use crate::tui::{host_details::HostDetails, host_overview::HostOverviewList};
 
 impl App {
@@ -21,7 +21,7 @@ impl App {
                     host.connection_status = ConnectionStatus::Failed;
                 }
             }
-            AppAction::StatsFetched(name, stats) => {
+            AppAction::StatsFetched(name, mut stats) => {
                 if let Some(host) = self.hosts.iter_mut().find(|h| h.name == name) {
                     if host.prev_cpu_total > 0 {
                         let total_diff = stats.cpu_total.saturating_sub(host.prev_cpu_total);
@@ -40,6 +40,17 @@ impl App {
 
                     host.disk_total = stats.disk_total;
                     host.disk_used = stats.disk_used;
+
+                    let disk_io = stats.disk_io.take();
+                    let pair = disk_io.as_ref().zip(host.disk_io_sample.as_ref());
+                    if !pair.is_some_and(|(sample, previous)| sample.is_out_of_order(previous)) {
+                        host.disk_io_rates =
+                            pair.and_then(|(sample, previous)| sample.rates_since(previous));
+                        host.disk_io_sample = disk_io;
+                        if let Some(rates) = host.disk_io_rates {
+                            push_history(&mut host.disk_io_history, rates, MAX_HISTORY);
+                        }
+                    }
 
                     if host.prev_net_rx > 0 {
                         let rx_rate = (stats.net_rx.saturating_sub(host.prev_net_rx)) as f64
@@ -78,6 +89,10 @@ impl App {
                 }
                 KeyCode::Tab => self.select_host(true),
                 KeyCode::BackTab => self.select_host(false),
+                KeyCode::Char('1') => self.focused_stat = DetailStat::Cpu,
+                KeyCode::Char('2') => self.focused_stat = DetailStat::Ram,
+                KeyCode::Char('3') => self.focused_stat = DetailStat::NetworkIo,
+                KeyCode::Char('4') => self.focused_stat = DetailStat::DiskIo,
                 KeyCode::Char('j') | KeyCode::Down => {
                     self.scroll_processes(true);
                 }
@@ -111,12 +126,26 @@ impl App {
                 if let Some(host_idx) = list.host_at(hosts_area, position) {
                     self.host_scroll = list.visible_start_for_area(hosts_area);
                     self.focused_host = host_idx;
+                    self.ensure_focused_host_visible();
+                } else if self.hosts.get(self.focused_host).is_some()
+                    && let Some(stat) =
+                        HostDetails::stat_at(details_area, self.focused_stat, position)
+                {
+                    self.focused_stat = stat;
                 }
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
                 if hosts_area.contains(position) =>
             {
-                self.select_host(mouse.kind == MouseEventKind::ScrollDown);
+                let forward = mouse.kind == MouseEventKind::ScrollDown;
+                let has_adjacent_host = if forward {
+                    self.focused_host + 1 < self.hosts.len()
+                } else {
+                    self.focused_host > 0
+                };
+                if has_adjacent_host {
+                    self.select_host(forward);
+                }
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
                 if self.hosts.get(self.focused_host).is_some()
@@ -143,7 +172,7 @@ impl App {
         self.ensure_focused_host_visible();
     }
 
-    fn ensure_focused_host_visible(&mut self) {
+    pub(super) fn ensure_focused_host_visible(&mut self) {
         let (hosts_area, _) = Self::main_areas(self.screen_area, self.display_mode);
         let list = HostOverviewList::new(
             &self.hosts,
@@ -300,6 +329,31 @@ mod tests {
     }
 
     #[test]
+    fn number_keys_focus_the_same_stat_across_host_switches() {
+        let mut app = App {
+            hosts: vec![make_host("host-a"), make_host("host-b")],
+            screen_area: ratatui::layout::Rect::new(0, 0, 100, 24),
+            ..Default::default()
+        };
+
+        assert_eq!(app.focused_stat, DetailStat::Cpu);
+        for (key, stat) in [
+            ('2', DetailStat::Ram),
+            ('3', DetailStat::NetworkIo),
+            ('4', DetailStat::DiskIo),
+            ('1', DetailStat::Cpu),
+        ] {
+            app.update(AppAction::Input(key_event(KeyCode::Char(key))));
+            assert_eq!(app.focused_stat, stat);
+
+            let previous_host = app.focused_host;
+            app.update(AppAction::Input(key_event(KeyCode::Tab)));
+            assert_ne!(app.focused_host, previous_host);
+            assert_eq!(app.focused_stat, stat);
+        }
+    }
+
+    #[test]
     fn stats_fetched_updates_history_and_latest_stats() {
         let mut app = App {
             hosts: vec![HostState {
@@ -414,10 +468,60 @@ mod tests {
     }
 
     #[test]
+    fn focusing_a_partial_card_scrolls_it_fully_into_view() {
+        for (display_mode, card_height) in [(DisplayMode::Standard, 9), (DisplayMode::Compact, 3)] {
+            let mut app = App {
+                hosts: (0..4).map(|i| make_host(&format!("host-{i}"))).collect(),
+                display_mode,
+                screen_area: ratatui::layout::Rect::new(0, 0, 100, 2 * card_height + 1),
+                ..Default::default()
+            };
+
+            app.update(AppAction::Input(mouse_event(
+                MouseEventKind::Down(MouseButton::Left),
+                5,
+                2 * card_height,
+            )));
+            assert_eq!((app.focused_host, app.host_scroll), (2, 1));
+
+            app.update(AppAction::Input(key_event(KeyCode::Tab)));
+            assert_eq!((app.focused_host, app.host_scroll), (3, 2));
+        }
+    }
+
+    #[test]
+    fn clicking_side_graphs_focuses_the_current_stat_in_each_row() {
+        for display_mode in [DisplayMode::Standard, DisplayMode::Compact] {
+            let mut app = App {
+                hosts: vec![make_host("host-a")],
+                display_mode,
+                screen_area: ratatui::layout::Rect::new(0, 0, 100, 40),
+                ..Default::default()
+            };
+
+            for (column, row, expected) in [
+                (80, 17, DetailStat::DiskIo),
+                (55, 8, DetailStat::DiskIo),  // Focused graph
+                (80, 18, DetailStat::DiskIo), // Process pane
+                (80, 8, DetailStat::Ram),
+                (80, 8, DetailStat::NetworkIo),
+                (80, 0, DetailStat::Cpu),
+            ] {
+                app.update(AppAction::Input(mouse_event(
+                    MouseEventKind::Down(MouseButton::Left),
+                    column,
+                    row,
+                )));
+                assert_eq!(app.focused_stat, expected, "click at ({column}, {row})");
+            }
+        }
+    }
+
+    #[test]
     fn clicking_after_keyboard_navigation_keeps_host_cards_in_place() {
         let mut app = App {
             hosts: (0..10).map(|i| make_host(&format!("host-{i}"))).collect(),
-            screen_area: ratatui::layout::Rect::new(0, 0, 100, 24),
+            screen_area: ratatui::layout::Rect::new(0, 0, 100, 27),
             ..Default::default()
         };
 
@@ -430,17 +534,17 @@ mod tests {
         app.update(AppAction::Input(mouse_event(
             MouseEventKind::Down(MouseButton::Left),
             5,
-            8,
+            9,
         )));
         assert_eq!(app.focused_host, 6);
         assert_eq!(app.host_scroll, 5);
     }
 
     #[test]
-    fn mouse_wheel_selects_hosts_like_tab_and_backtab() {
+    fn mouse_wheel_stops_at_the_first_and_last_host() {
         let mut app = App {
             hosts: (0..5).map(|i| make_host(&format!("host-{i}"))).collect(),
-            screen_area: ratatui::layout::Rect::new(0, 0, 100, 24),
+            screen_area: ratatui::layout::Rect::new(0, 0, 100, 27),
             ..Default::default()
         };
 
@@ -463,13 +567,6 @@ mod tests {
             5,
             9,
         )));
-        assert_eq!((app.focused_host, app.host_scroll), (4, 2));
-
-        app.update(AppAction::Input(mouse_event(
-            MouseEventKind::ScrollDown,
-            5,
-            9,
-        )));
         assert_eq!((app.focused_host, app.host_scroll), (0, 0));
 
         app.update(AppAction::Input(mouse_event(
@@ -481,7 +578,7 @@ mod tests {
 
         app.display_mode = DisplayMode::Compact;
         app.screen_area = ratatui::layout::Rect::new(0, 0, 100, 9);
-        for expected_host in 1..=4 {
+        for expected_host in [1, 2, 3, 4, 4] {
             app.update(AppAction::Input(mouse_event(
                 MouseEventKind::ScrollDown,
                 5,
