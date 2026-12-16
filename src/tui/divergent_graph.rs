@@ -5,7 +5,7 @@ use ratatui::{
 };
 
 pub struct DivergentGraph<'a> {
-    title: String,
+    title: Line<'a>,
     top_data: &'a [(f64, f64)],
     bottom_data: &'a [(f64, f64)],
     top_color: Color,
@@ -15,14 +15,14 @@ pub struct DivergentGraph<'a> {
 
 impl<'a> DivergentGraph<'a> {
     pub fn new(
-        title: &str,
+        title: impl Into<Line<'a>>,
         top_data: &'a [(f64, f64)],
         bottom_data: &'a [(f64, f64)],
         top_color: Color,
         bottom_color: Color,
     ) -> Self {
         Self {
-            title: title.to_string(),
+            title: title.into(),
             top_data,
             bottom_data,
             top_color,
@@ -55,7 +55,7 @@ impl<'a> Widget for DivergentGraph<'a> {
         let max_y = top_max_y.max(bottom_max_y).max(1.0);
         let min_x = (max_x - 100.0).max(0.0);
         let graph_height = area.height.saturating_sub(2) as f64;
-        let bounds_y = if graph_height > 0.0 {
+        let bounds_y = if graph_height >= 2.0 {
             let top_rows = if top_max_y >= bottom_max_y {
                 (graph_height / 2.0).ceil()
             } else {
@@ -107,7 +107,7 @@ impl<'a> Widget for DivergentGraph<'a> {
         let chart = Chart::new(datasets)
             .block(
                 Block::bordered()
-                    .title(format!(" {} ", self.title))
+                    .title(self.title)
                     .border_type(BorderType::Rounded),
             )
             .x_axis(

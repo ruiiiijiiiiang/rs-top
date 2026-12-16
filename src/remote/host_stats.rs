@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc};
+use std::{collections::BTreeMap, error::Error, sync::Arc};
 
 use openssh::Session;
 
@@ -14,6 +14,91 @@ const NET_CMD: &str = "cat /proc/net/dev";
 const TOP_CMD: &str = "top -bn1 -w 512 | head -n 57 | tail -n 51";
 const FAILED_UNITS_CMD: &str =
     "systemctl list-units --state=failed --no-legend --plain | awk '{print $1}'";
+const DISK_IO_CMD: &str = r#"
+    if read -r boot_id < /proc/sys/kernel/random/boot_id &&
+        read -r uptime idle < /proc/uptime; then
+        printf '%s %s\n' "$boot_id" "$uptime"
+        while read -r major minor name counters; do
+            case "$name" in loop*|ram*|zram*) continue ;; esac
+            device="/sys/dev/block/$major:$minor"
+            [ -d "$device" ] && [ ! -e "$device/partition" ] || continue
+            # A stacked device and its backing disks account for the same I/O.
+            set -- "$device"/slaves/*
+            [ ! -e "$1" ] || continue
+            printf '%s %s %s %s\n' "$major" "$minor" "$name" "$counters"
+        done < /proc/diskstats
+    fi
+"#;
+
+#[derive(Debug, Clone)]
+pub struct DiskIoSample {
+    boot_id: String,
+    uptime: f64,
+    sectors: BTreeMap<(u32, u32, String), (u64, u64)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DiskIoRates {
+    pub read_bytes_per_sec: f64,
+    pub write_bytes_per_sec: f64,
+}
+
+impl DiskIoSample {
+    fn parse(input: &str) -> Option<Self> {
+        let mut lines = input.lines();
+        let mut header = lines.next()?.split_whitespace();
+        let boot_id = header.next()?.to_owned();
+        let uptime: f64 = header.next()?.parse().ok()?;
+        if !uptime.is_finite() || uptime < 0.0 {
+            return None;
+        }
+
+        let mut sectors = BTreeMap::new();
+        for line in lines {
+            let mut fields = line.split_whitespace();
+            let major = fields.next()?.parse().ok()?;
+            let minor = fields.next()?.parse().ok()?;
+            let name = fields.next()?.to_owned();
+            let read = fields.nth(2)?.parse().ok()?;
+            let written = fields.nth(3)?.parse().ok()?;
+            sectors.insert((major, minor, name), (read, written));
+        }
+
+        (!sectors.is_empty()).then_some(Self {
+            boot_id,
+            uptime,
+            sectors,
+        })
+    }
+
+    pub fn is_out_of_order(&self, previous: &Self) -> bool {
+        self.boot_id == previous.boot_id && self.uptime <= previous.uptime
+    }
+
+    pub fn rates_since(&self, previous: &Self) -> Option<DiskIoRates> {
+        let elapsed = self.uptime - previous.uptime;
+        if self.boot_id != previous.boot_id
+            || elapsed <= 0.0
+            || self.sectors.len() != previous.sectors.len()
+        {
+            return None;
+        }
+
+        let mut read_sectors = 0.0;
+        let mut written_sectors = 0.0;
+        for (device, &(read, written)) in &self.sectors {
+            let &(previous_read, previous_written) = previous.sectors.get(device)?;
+            read_sectors += read.checked_sub(previous_read)? as f64;
+            written_sectors += written.checked_sub(previous_written)? as f64;
+        }
+
+        const BYTES_PER_SECTOR: f64 = 512.0;
+        Some(DiskIoRates {
+            read_bytes_per_sec: read_sectors * BYTES_PER_SECTOR / elapsed,
+            write_bytes_per_sec: written_sectors * BYTES_PER_SECTOR / elapsed,
+        })
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct HostStats {
@@ -23,6 +108,7 @@ pub struct HostStats {
     pub cpu_idle: u64,
     pub disk_total: u64,
     pub disk_used: u64,
+    pub disk_io: Option<Box<DiskIoSample>>,
     pub load_avg: (f64, f64, f64),
     pub net_rx: u64,
     pub net_tx: u64,
@@ -44,6 +130,7 @@ impl HostStats {
             NET_CMD,
             TOP_CMD,
             FAILED_UNITS_CMD,
+            DISK_IO_CMD,
         ];
 
         let separator = format!("; echo '{}'; ", DELIMITER);
@@ -82,6 +169,10 @@ impl HostStats {
         if let Some(out) = sections.next() {
             stats.parse_failed_units(out.trim());
         }
+        stats.disk_io = sections
+            .next()
+            .and_then(|out| DiskIoSample::parse(out.trim()))
+            .map(Box::new);
 
         Ok(stats)
     }
@@ -206,7 +297,7 @@ impl HostStats {
 
 #[cfg(test)]
 mod tests {
-    use super::HostStats;
+    use super::{DiskIoRates, DiskIoSample, HostStats};
 
     #[test]
     fn parse_mem_extracts_total_and_available_memory() {
@@ -320,6 +411,56 @@ mod tests {
         stats.parse_load_avg("0.55 nope 4.56");
 
         assert_eq!(stats.load_avg, (0.55, 0.0, 4.56));
+    }
+
+    #[test]
+    fn disk_io_rates_sum_devices_using_elapsed_time() {
+        let previous = DiskIoSample::parse(concat!(
+            "boot 100.0\n",
+            "8 0 sda 1 0 10 0 1 0 20 0 0 0 0\n",
+            "252 0 vda 1 0 30 0 1 0 40 0 0 0 0\n",
+        ))
+        .unwrap();
+        let sample = DiskIoSample::parse(concat!(
+            "boot 104.0\n",
+            "252 0 vda 5 0 34 0 6 0 60 0 0 0 0 0 0 0 0 0 0\n",
+            "8 0 sda 4 0 14 0 2 0 32 0 0 0 0\n",
+        ))
+        .unwrap();
+
+        assert_eq!(
+            sample.rates_since(&previous),
+            Some(DiskIoRates {
+                read_bytes_per_sec: 1024.0,
+                write_bytes_per_sec: 4096.0,
+            })
+        );
+        assert!(previous.is_out_of_order(&sample));
+    }
+
+    #[test]
+    fn disk_io_rates_reject_discontinuities_but_show_idle_disks() {
+        let previous = DiskIoSample::parse("boot 100\n8 0 sda 1 0 10 0 1 0 20 0 0 0 0").unwrap();
+        let idle = DiskIoSample::parse("boot 102\n8 0 sda 1 0 10 0 1 0 20 0 0 0 0").unwrap();
+        assert_eq!(
+            idle.rates_since(&previous),
+            Some(DiskIoRates {
+                read_bytes_per_sec: 0.0,
+                write_bytes_per_sec: 0.0,
+            })
+        );
+
+        for input in [
+            "boot 102\n8 0 sda 1 0 9 0 1 0 20 0 0 0 0",
+            "boot 102\n8 16 sdb 1 0 30 0 1 0 30 0 0 0 0",
+            "new-boot 102\n8 0 sda 1 0 11 0 1 0 20 0 0 0 0",
+        ] {
+            assert_eq!(
+                DiskIoSample::parse(input).unwrap().rates_since(&previous),
+                None
+            );
+        }
+        assert!(DiskIoSample::parse("boot 102").is_none());
     }
 
     #[test]

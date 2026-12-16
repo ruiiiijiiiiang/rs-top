@@ -2,8 +2,12 @@ use std::sync::Arc;
 
 use openssh::Session;
 use ratatui::crossterm::event::Event;
+use ratatui::layout::Rect;
 
-use crate::{HostConfig, remote::host_stats::HostStats};
+use crate::{
+    HostConfig,
+    remote::host_stats::{DiskIoRates, DiskIoSample, HostStats},
+};
 
 pub enum AppAction {
     Input(Event),
@@ -34,6 +38,9 @@ pub struct HostState {
     pub mem_used: Vec<u64>,
     pub disk_total: u64,
     pub disk_used: u64,
+    pub disk_io_sample: Option<Box<DiskIoSample>>,
+    pub disk_io_rates: Option<DiskIoRates>,
+    pub disk_io_history: Vec<DiskIoRates>,
     pub prev_net_rx: u64,
     pub prev_net_tx: u64,
     pub net_rx_rate: Vec<f64>,
@@ -48,12 +55,23 @@ pub enum DisplayMode {
     Compact,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DetailStat {
+    #[default]
+    Cpu,
+    Ram,
+    NetworkIo,
+    DiskIo,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct App {
     pub running: bool,
     pub hosts: Vec<HostState>,
     pub focused_host: usize,
+    pub focused_stat: DetailStat,
     pub host_scroll: usize,
     pub display_mode: DisplayMode,
+    pub screen_area: Rect,
     pub pending_ssh_host: Option<HostConfig>,
 }
