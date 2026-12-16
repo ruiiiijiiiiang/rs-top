@@ -78,7 +78,8 @@ mod tests {
         for (width, mode, inline_processes) in [
             (200, DisplayMode::Standard, true),
             (80, DisplayMode::Compact, true),
-            (50, DisplayMode::Standard, false),
+            (50, DisplayMode::Standard, true),
+            (40, DisplayMode::Standard, false),
         ] {
             let height = 28;
             let mut app = App {
@@ -106,7 +107,13 @@ mod tests {
                 .map(row)
                 .collect::<Vec<_>>()
                 .join("\n");
+            let (_, details_area) = App::main_areas(app.screen_area, mode);
+            let (_, process_area) = HostDetails::areas(details_area);
+            let process_top = row(process_area.top());
+            let process_bottom = row(process_area.bottom() - 1);
 
+            assert!(process_top.contains("Top Processes"));
+            assert!(!process_bottom.contains("Top Processes"));
             for key in ["[1]", "[2]", "[3]", "[4]"] {
                 assert!(content.contains(key));
             }
@@ -115,6 +122,8 @@ mod tests {
                 assert!(footer.contains(key));
             }
             for key in ["[↑]", "[↓]", "[j]", "[k]"] {
+                assert!(!process_top.contains(key));
+                assert_eq!(process_bottom.contains(key), inline_processes);
                 assert_eq!(content.contains(key), inline_processes);
                 assert_eq!(footer.contains(key), !inline_processes);
             }

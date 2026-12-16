@@ -20,7 +20,7 @@ impl<'a> TopProcesses<'a> {
 
     pub fn shortcut_title(width: u16) -> Option<Line<'static>> {
         let title = Line::from(
-            [Span::raw(" Top Processes  ")]
+            [Span::raw(" ")]
                 .into_iter()
                 .chain(process_shortcuts().spans)
                 .chain([Span::raw(" ")])
@@ -36,9 +36,12 @@ impl<'a> Widget for TopProcesses<'a> {
         let header = lines.next().map(|s| s.as_str()).unwrap_or("");
         let items: Vec<ListItem> = lines.map(|p| ListItem::new(p.as_str())).collect();
 
-        let process_block = Block::bordered()
-            .title(Self::shortcut_title(area.width).unwrap_or_else(|| " Top Processes ".into()))
-            .border_type(BorderType::Rounded);
+        let mut process_block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .title_top(" Top Processes ");
+        if let Some(shortcuts) = Self::shortcut_title(area.width) {
+            process_block = process_block.title_bottom(shortcuts);
+        }
         let process_inner = process_block.inner(area);
         process_block.render(area, buf);
 
